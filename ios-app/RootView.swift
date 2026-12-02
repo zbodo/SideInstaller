@@ -78,7 +78,7 @@ struct RootView: View {
     var body: some View {
         // `.tabItem`/`.tag` rather than iOS 18's `Tab`, to keep iOS 17.
         TabView(selection: tabSelection) {
-            ContentView()
+            ContentView(sourcesManager: sourcesManager, appsManager: appsManager)
                 .tabItem { Label(L("Install"), systemImage: "square.and.arrow.down") }
                 .tag(Page.install)
             MyAppsView(manager: appsManager)

@@ -9,6 +9,10 @@ struct ContentView: View {
     /// Observed so labels redraw when the language changes.
     @EnvironmentObject private var loc: Localizer
     @Environment(\.openURL) private var openURL
+    /// The added sources, whose apps the Install menu lists after the built-in ones.
+    @ObservedObject var sourcesManager: SourcesManager
+    /// What is installed, to show each source app's installed version.
+    @ObservedObject var appsManager: SideloadedAppsManager
     @State private var showSettings = false
     /// The version log, opened from the update banner's "What's new".
     @State private var showReleaseNotes = false
@@ -291,6 +295,7 @@ struct ContentView: View {
                             .tag(src)
                         }
                     }
+                    sourceAppsGroup
                 } label: {
                     HStack(spacing: 12) {
                         AppIconTile(source: engine.installSource, side: 28)
@@ -339,6 +344,29 @@ struct ContentView: View {
         .disabled(engine.isRunning)
         // Madeira offers Stable only once its first stable release is out.
         .task(id: engine.installSource) { await engine.checkStableRelease(for: engine.installSource) }
+    }
+
+    /// The apps of the sources added on the Sources page, as a group under the
+    /// built-in choices. A tap asks first, then downloads, signs and installs
+    /// it, as the Sources page does; it doesn't change the choice above.
+    @ViewBuilder
+    private var sourceAppsGroup: some View {
+        let listings = sourcesManager.listings(installed: appsManager.entries)
+            .filter { $0.app.latest != nil }
+        if !listings.isEmpty {
+            Section(L("Sources")) {
+                ForEach(listings) { listing in
+                    if let latest = listing.app.latest {
+                        Button {
+                            sourcesManager.install(latest, of: listing.app)
+                        } label: {
+                            Text(listing.app.name)
+                            Text("\(listing.sourceName) · \(latest.version)")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The two ways in for a custom build: pick a file, or paste a link.
