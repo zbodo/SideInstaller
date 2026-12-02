@@ -574,7 +574,7 @@ struct ToolsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    header.cascadeItem(0)
+                    header
                     LazyVGrid(columns: Self.columns, spacing: 12) {
                         NavigationLink {
                             SideBySideView(manager: sideBySideManager)
@@ -582,7 +582,6 @@ struct ToolsView: View {
                             ToolTile(image: "SideBySideLogo", title: L("Side by Side"))
                         }
                         .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(1)
                         // The Pairing page generates a pairing file on-device, which
                         // needs iOS 27+. Older iOS imports it on the Install screen.
                         if Engine.deviceCanSelfPair {
@@ -592,7 +591,6 @@ struct ToolsView: View {
                                 ToolTile(image: "PairingLogo", title: L("Pairing"))
                             }
                             .buttonStyle(.plain, sound: .tick)
-                            .cascadeItem(2)
                         }
                         NavigationLink {
                             JITView(manager: jitManager)
@@ -600,35 +598,30 @@ struct ToolsView: View {
                             ToolTile(image: "JITLogo", title: L("JIT"))
                         }
                         .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(2))
                         NavigationLink {
                             CertsView(manager: certManager)
                         } label: {
                             ToolTile(image: "CertsLogo", title: L("Certificates"))
                         }
                         .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(3))
                         NavigationLink {
                             EntitlementsView(manager: entitlementsManager)
                         } label: {
                             ToolTile(image: "EntitlementsLogo", title: L("Entitlements"))
                         }
                         .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(4))
                         NavigationLink {
                             LocationView(manager: locationManager)
                         } label: {
                             ToolTile(image: "LocationLogo", title: L("Location spoofing"))
                         }
                         .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(5))
                         NavigationLink {
                             AppsView(manager: appsManager)
                         } label: {
                             ToolTile(image: "AppsLogo", title: L("Sideloaded apps"))
                         }
                         .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(6))
                         NavigationLink {
                             SourcesView(manager: sourcesManager, appsManager: appsManager)
                         } label: {
@@ -636,7 +629,6 @@ struct ToolsView: View {
                                      count: sourcesManager.updateCount(installed: appsManager.entries))
                         }
                         .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(7))
                     }
                 }
                 // No bottom padding: the tab bar's inset already clears the last
@@ -652,13 +644,9 @@ struct ToolsView: View {
         }
     }
 
-    /// Two square tiles to a row.
-    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
-
-    /// Cascade index for rows below Pairing, shifted by one when that row is shown.
-    private func rowIndex(_ position: Int) -> Int {
-        Engine.deviceCanSelfPair ? position + 1 : position
-    }
+    /// As many square tiles to a row as fit, each 140 to 180 points wide. A phone
+    /// in portrait gets two; a wider window gets more columns, not bigger tiles.
+    private static let columns = [GridItem(.adaptive(minimum: 140, maximum: 180), spacing: 12)]
 
     /// Just the title: the tiles below carry the iconography on this page.
     private var header: some View {
