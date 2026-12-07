@@ -123,8 +123,8 @@ final class Engine {
     var applePassword: String { AccountStore.shared.activePassword }
     private static let signingMethodKey = "installSigningMethod"
 
-    /// Only the choice is persisted. Missing local credentials never fall back
-    /// to Apple ID, even after relaunching with an Apple account still saved.
+    /// Missing local credentials never fall back to Apple ID, even after
+    /// relaunching with an Apple account still saved.
     var installSigningMethod: InstallSigningMethod =
         UserDefaults.standard.string(forKey: Engine.signingMethodKey)
             .flatMap(InstallSigningMethod.init(rawValue:)) ?? .appleID {
@@ -133,20 +133,54 @@ final class Engine {
         }
     }
     private(set) var adHocCredentials: AdHocCredentials?
+    private(set) var adHocStorageWarning: String?
+    // Don't restore a credential in the same launch after the user tried to
+    // clear it, even if iOS temporarily refused to access its storage.
+    @ObservationIgnored private var adHocRestoreSuppressed = false
     var adHocBundleID = ""
 
     @MainActor
-    func useAdHocCredentials(_ credentials: AdHocCredentials) {
-        guard !isRunning else { return }
+    func restoreAdHocCredentials() {
+        guard adHocCredentials == nil, !adHocRestoreSuppressed else { return }
+        do {
+            adHocCredentials = try AdHocCredentialStore.standard().load()
+            adHocStorageWarning = nil
+        } catch {
+            adHocStorageWarning = signingText("Couldn't open the saved signing files or password. Unlock this device and try again, or reimport both files.",
+                                            "无法读取已保存的签名文件或密码。请解锁设备后重试，或重新导入两个文件。")
+        }
+    }
+
+    @MainActor
+    func useAdHocCredentials(_ credentials: AdHocCredentials) throws {
+        guard !isRunning else {
+            throw EngineError.message(signingText("Wait for the current install to finish.", "请等当前安装结束。"))
+        }
+        do {
+            try AdHocCredentialStore.standard().save(credentials)
+        } catch {
+            throw EngineError.message(signingText("Couldn't save the signing files or Keychain password. Your previous configuration was not replaced.",
+                                                 "无法保存签名文件或钥匙串密码。原有配置未被替换。"))
+        }
         adHocCredentials = credentials
+        adHocRestoreSuppressed = false
+        adHocStorageWarning = nil
         installSigningMethod = .localAdHoc
     }
 
     @MainActor
     func clearAdHocCredentials() {
         guard !isRunning else { return }
+        adHocRestoreSuppressed = true
         adHocCredentials = nil
         adHocBundleID = ""
+        do {
+            try AdHocCredentialStore.standard().clear()
+            adHocStorageWarning = nil
+        } catch {
+            adHocStorageWarning = signingText("Couldn't finish clearing the saved credentials. Unlock this device and try clearing them again.",
+                                            "未能清除所有签名材料。请解锁设备后再次清除。")
+        }
     }
 
     /// Anisette server in use: the one picked in Settings or, with Auto on,
@@ -708,10 +742,11 @@ final class Engine {
     func runOneClick(afterProbe: Bool = false) {
         guard !isRunning, !isImportingIPA else { return }
         let method = installSigningMethod
+        if method == .localAdHoc { restoreAdHocCredentials() }
         guard let signing = InstallSigningPlan(method: method, credentials: adHocCredentials,
                                                bundleID: adHocBundleID) else {
             setGuide(nil)
-            lastError = signingText("Import the .p12 and Ad Hoc profile in Settings › Signing Method before installing.",
+            lastError = adHocStorageWarning ?? signingText("Import the .p12 and Ad Hoc profile in Settings › Signing Method before installing.",
                                     "请先到「设置 → 签名方式」导入 .p12 和 Ad Hoc 描述文件。")
             finished = false
             return

@@ -23,6 +23,7 @@ struct SettingsView: View {
     /// Set while the add/edit sheet is up, and for which account.
     @State private var editorTarget: AccountEditorTarget?
     @State private var showAdHocEditor = false
+    @State private var confirmClearAdHoc = false
 
     /// True once "Custom…" is picked, revealing the free-form URL field.
     @State private var anisetteIsCustom = false
@@ -150,26 +151,41 @@ struct SettingsView: View {
                       systemImage: "square.and.arrow.down")
             }
             if loaded {
-                Label(signingText("Loaded for this session", "本次会话已加载"), systemImage: "checkmark.circle")
+                Label(signingText("Saved on this device", "已保存在本机"), systemImage: "checkmark.circle")
                     .foregroundStyle(.secondary)
                 TextField(signingText("Bundle ID override (optional)", "自定 Bundle ID（可选）"), text: $engine.adHocBundleID)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.asciiCapable)
+            }
+            if let warning = engine.adHocStorageWarning {
+                Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.warning)
+            }
+            if loaded || engine.adHocStorageWarning != nil {
                 Button(signingText("Clear Signing Files", "清除签名文件"), role: .destructive) {
-                    engine.clearAdHocCredentials()
+                    confirmClearAdHoc = true
                 }
             }
         } header: {
             Text(signingText("Local Ad Hoc", "本地 Ad Hoc"))
         } footer: {
             Text(loaded
-                 ? signingText("Leave Bundle ID blank to keep the IPA’s original ID. Changing it installs a separate app and does not move its data. Signing files stay only in memory.",
-                               "Bundle ID 留空则保留 IPA 原包名。改包名会安装成另一份 App，不会迁移数据。签名文件只保留在内存中。")
+                 ? signingText("Leave Bundle ID blank to keep the IPA’s original ID. Changing it installs a separate app and does not move its data. The password is saved in this device’s Keychain.",
+                               "Bundle ID 留空则保留 IPA 原包名。改包名会安装成另一份 App，不会迁移数据。密码保存在本机钥匙串。")
                  : signingText("Import a .p12 and a wildcard Ad Hoc profile. This mode never signs in with Apple ID, even if the files are missing.",
                                "导入 .p12 和通配 Ad Hoc 描述文件。即使还没有导入文件，也不会自动切回 Apple ID 签名。"))
         }
         .disabled(engine.isRunning)
+        .alert(signingText("Clear local signing credentials?", "清除本地签名材料？"),
+               isPresented: $confirmClearAdHoc) {
+            Button(L("Cancel"), role: .cancel) {}
+            Button(signingText("Clear Signing Files", "清除签名文件"), role: .destructive) {
+                engine.clearAdHocCredentials()
+            }
+        } message: {
+            Text(signingText("This removes the saved files and the Keychain password from SideInstaller. Apps already installed and their data are not changed.",
+                             "这会删除 SideInstaller 保存的两个文件和钥匙串密码。已安装的应用及其数据不受影响。"))
+        }
     }
 
     // MARK: Account

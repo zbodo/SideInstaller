@@ -347,7 +347,7 @@ private struct AccountPage: View {
             if configuredAdHoc { hasCompletedAccountSetup = true }
         }) {
             AdHocSigningView { credentials in
-                engine.useAdHocCredentials(credentials)
+                try engine.useAdHocCredentials(credentials)
                 configuredAdHoc = true
             }
         }

@@ -17,12 +17,15 @@ registers an App ID or device, or creates or revokes a certificate.
    does not migrate data or saves. Use a distinct ID per app.
 5. Tap **Install**. Pairing and the loopback VPN work like other SideInstaller
    installs. The device UDID must already be listed in the profile.
-6. The signing choice is remembered, but the signing files and password are not
-   saved across launches. If they are missing, local signing stops instead of
-   signing in with Apple ID. To switch back, explicitly select **Apple ID**.
+6. The .p12 and provisioning profile are saved in the app’s private, protected
+   Application Support directory and excluded from backups. The password is
+   saved only in this device’s non-synchronizing Keychain, separately from both
+   files. Relaunching the app does not require reimporting them.
+7. To remove both saved files and the password, tap **Clear Signing Files** in
+   Settings. This does not uninstall any apps or revoke the certificate. To go
+   back to Apple ID signing, explicitly select **Apple ID**.
 
-The credential files and password are held in memory only. The temporary signed
-bundle is removed after the installation attempt. This mode keeps only the basic
+The temporary signed bundle is removed after the installation attempt. This mode keeps only the basic
 signing entitlements and profile-granted memory/address-space options; it does
 not transfer App Groups, push, or other app-specific permissions. Extensions
 receive their own concrete identifiers under the same wildcard. Apple Watch,
@@ -32,7 +35,7 @@ SideStore/AltStore post-install setup does not run in this mode.
 中文：在「设置 → 签名方式」选「本地 Ad Hoc」，导入 `.p12` 和
 通配 Ad Hoc 描述文件，再返回安装页选择 IPA。首次设置也可以直接选择本地
 Ad Hoc。原包名匹配就留空，不匹配才填新包名；换包名不会迁移旧版数据。
-重启后要重新导入签名文件，不会自动切回 Apple ID。
+文件和密码保存在本机，重启无需重新导入。清除签名文件时会同时删除钥匙串密码，不会自动切回 Apple ID。
 
 ## Developer checks
 

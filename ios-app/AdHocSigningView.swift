@@ -36,8 +36,8 @@ func signingText(_ english: String, _ chinese: String) -> String {
     Localizer.locale.language.languageCode?.identifier == "zh" ? chinese : english
 }
 
-/// These inputs live only in memory for the current app session. File paths,
-/// passwords and the contents of either file never enter the activity log.
+/// A snapshot used in memory while signing. AdHocCredentialStore persists
+/// the files and password separately. None of them enters the activity log.
 struct AdHocCredentials {
     let p12: Data
     let profile: Data
@@ -68,7 +68,7 @@ struct AdHocCredentials {
 }
 
 struct AdHocSigningView: View {
-    let onSelect: (AdHocCredentials) -> Void
+    let onSelect: (AdHocCredentials) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var p12: (String, Data)?
     @State private var profile: (String, Data)?
@@ -100,7 +100,7 @@ struct AdHocSigningView: View {
                         picking = true
                     }
                 } footer: {
-                    Text(signingText("Use an Apple Distribution identity and a wildcard Ad Hoc profile that includes this device. The files and password stay on this device and are kept in memory only until you clear them or quit the app.", "使用 Apple Distribution 证书，以及包含当前设备的通配 Ad Hoc 描述文件。文件和密码只在本机内存中保留，清除或退出 App 后即不再使用。"))
+                    Text(signingText("Use an Apple Distribution identity and a wildcard Ad Hoc profile that includes this device. The files are saved privately in the app and the password stays in this device’s Keychain.", "使用 Apple Distribution 证书，以及包含当前设备的通配 Ad Hoc 描述文件。文件保存在应用私有目录，密码保存在本机钥匙串。"))
                 }
                 Section {
                     Text(signingText("This mode does not register App IDs, create or revoke certificates, or sign in to Apple.",
@@ -117,10 +117,15 @@ struct AdHocSigningView: View {
                     Button(L("Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(signingText("Use for This Session", "仅在本次会话使用")) {
+                    Button(signingText("Save Signing Files", "保存签名文件")) {
                         guard let p12, let profile else { return }
-                        onSelect(AdHocCredentials(p12: p12.1, profile: profile.1, password: password))
-                        dismiss()
+                        do {
+                            try onSelect(AdHocCredentials(p12: p12.1, profile: profile.1, password: password))
+                            password = ""
+                            dismiss()
+                        } catch {
+                            failure = error.localizedDescription
+                        }
                     }
                     .disabled(p12 == nil || profile == nil)
                 }

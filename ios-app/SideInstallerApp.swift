@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct SideInstallerApp: App {
@@ -54,6 +55,10 @@ struct SideInstallerApp: App {
                 }
             }
             .animation(.smooth(duration: 0.5), value: hasCompletedAccountSetup)
+            .task { engine.restoreAdHocCredentials() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                engine.restoreAdHocCredentials()
+            }
             // Every switch in the app clicks on and off.
             .toggleStyle(SoundingToggleStyle())
             // Files opened in the app (share sheet, "Open with", other apps), as
