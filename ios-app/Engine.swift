@@ -121,6 +121,34 @@ final class Engine {
     /// setup, switched in Settings › Account). Views observe the store directly.
     var appleID: String { AccountStore.shared.activeAppleID }
     var applePassword: String { AccountStore.shared.activePassword }
+    private static let signingMethodKey = "installSigningMethod"
+
+    /// Only the choice is persisted. Missing local credentials never fall back
+    /// to Apple ID, even after relaunching with an Apple account still saved.
+    var installSigningMethod: InstallSigningMethod =
+        UserDefaults.standard.string(forKey: Engine.signingMethodKey)
+            .flatMap(InstallSigningMethod.init(rawValue:)) ?? .appleID {
+        didSet {
+            UserDefaults.standard.set(installSigningMethod.rawValue, forKey: Self.signingMethodKey)
+        }
+    }
+    private(set) var adHocCredentials: AdHocCredentials?
+    var adHocBundleID = ""
+
+    @MainActor
+    func useAdHocCredentials(_ credentials: AdHocCredentials) {
+        guard !isRunning else { return }
+        adHocCredentials = credentials
+        installSigningMethod = .localAdHoc
+    }
+
+    @MainActor
+    func clearAdHocCredentials() {
+        guard !isRunning else { return }
+        adHocCredentials = nil
+        adHocBundleID = ""
+    }
+
     /// Anisette server in use: the one picked in Settings or, with Auto on,
     /// the one the last successful sign-in used. Persisted.
     var anisetteURL: String = Engine.savedAnisetteURL() {
@@ -220,7 +248,11 @@ final class Engine {
     var deviceHost: String { NetworkStatus.host(deviceIP) }
     // Which build to install (SideStore, LiveContainer + SideStore, Madeira, or
     // an imported IPA).
-    var installSource: InstallSource = .sideStore
+    var installSource: InstallSource = .sideStore {
+        didSet {
+            if oldValue != installSource { adHocBundleID = "" }
+        }
+    }
     // Which release track to pull that build from (stable or nightly).
     var releaseChannel: ReleaseChannel = .stable
     /// The track the selected build is installed from: the picked one, or the
@@ -673,8 +705,17 @@ final class Engine {
     /// `afterProbe` is set on the second pass, once a full-tunnel VPN's probe
     /// has answered.
     @MainActor
-    func runOneClick(afterProbe: Bool = false, adHoc: AdHocCredentials? = nil, bundleID: String = "") {
-        guard !isRunning else { return }
+    func runOneClick(afterProbe: Bool = false) {
+        guard !isRunning, !isImportingIPA else { return }
+        let method = installSigningMethod
+        guard let signing = InstallSigningPlan(method: method, credentials: adHocCredentials,
+                                               bundleID: adHocBundleID) else {
+            setGuide(nil)
+            lastError = signingText("Import the .p12 and Ad Hoc profile in Settings › Signing Method before installing.",
+                                    "请先到「设置 → 签名方式」导入 .p12 和 Ad Hoc 描述文件。")
+            finished = false
+            return
+        }
         // Nothing downstream works on an older iOS.
         guard osSupported else {
             log("⛔️ iOS \(osVersionText) isn't supported — SideInstaller needs iOS \(Engine.minimumTunnelOSText) or later.")
@@ -687,7 +728,7 @@ final class Engine {
             log("⛔️ iOS \(osVersionText) can't create its own pairing file. Import one under “Pairing file”, then tap Install again.")
             return
         }
-        guard adHoc != nil || (!normalizedAppleID.isEmpty && !applePassword.isEmpty) else {
+        if case .appleID = signing, normalizedAppleID.isEmpty || applePassword.isEmpty {
             setGuide(Guides.account)
             log("⛔️ No Apple ID saved. Add one in Settings › Account, then tap Install again.")
             return
@@ -702,8 +743,7 @@ final class Engine {
             return
         }
         // A custom install needs its IPA before anything else runs.
-        let localIPA = adHoc == nil ? nil : IPALibrary.customImport()?.url
-        if (installSource == .custom || adHoc != nil), IPALibrary.customImport() == nil {
+        if installSource == .custom, IPALibrary.customImport() == nil {
             setGuide(Guides.customIPA)
             log("⛔️ No IPA imported yet. Tap “Import .ipa” and pick one, then tap Install again.")
             return
@@ -718,7 +758,8 @@ final class Engine {
             if !afterProbe, awaitsFullTunnelProbe() {
                 Task { @MainActor in
                     await self.settleNetworkStatus()
-                    self.runOneClick(afterProbe: true, adHoc: adHoc, bundleID: bundleID)
+                    guard self.installSigningMethod == method else { return }
+                    self.runOneClick(afterProbe: true)
                 }
                 return
             }
@@ -732,7 +773,7 @@ final class Engine {
             return
         }
         resetRun()
-        isAdHocRun = adHoc != nil
+        isAdHocRun = method == .localAdHoc
         isRunning = true
         log(isAdHocRun ? "=== Starting local Ad Hoc install ===" : "=== Starting one-click install ===")
         // Its progress outside the app, and background time to carry on there.
@@ -743,9 +784,10 @@ final class Engine {
             var outcome = InstallActivity.Outcome.cancelled
             do {
                 try await ensureNetwork()
-                if let adHoc, let localIPA {
-                    try await runAdHoc(ipa: localIPA, credentials: adHoc, bundleID: bundleID)
-                } else {
+                switch signing {
+                case .localAdHoc(let credentials, let bundleID):
+                    try await runAdHoc(credentials: credentials, bundleID: bundleID)
+                case .appleID:
                     try await runAppleIDInstall()
                 }
                 outcome = .installed
@@ -815,13 +857,15 @@ final class Engine {
     }
 
     @MainActor
-    private func runAdHoc(ipa: URL, credentials: AdHocCredentials, bundleID: String) async throws {
+    private func runAdHoc(credentials: AdHocCredentials, bundleID: String) async throws {
+        let mobileDataOnly = NetworkStatus.links().mobileDataOnly
         try await pairAndConnect(signsInEarly: false)
-        setStep(.download, .active)
-        guard IPALibrary.looksLikeIPA(ipa) else {
-            throw EngineError.message("Choose a valid IPA before installing.")
+        if installSource != .custom && mobileDataOnly {
+            try await MobileDataMode.shared.requireInternet(.install)
         }
-        setStep(.download, .done)
+        try await download()
+        guard let path = downloadedIPAPath else { throw EngineError.message("No IPA to sign.") }
+        let ipa = URL(fileURLWithPath: path)
         setStep(.sign, .active)
         guard let udid = deviceUDID, !udid.isEmpty else {
             throw EngineError.message("The device link did not report a UDID; cannot check the Ad Hoc profile.")
@@ -1870,6 +1914,7 @@ final class Engine {
         do {
             let dest = try await Self.copyImport(from: url)
             showCustomImport(dest)
+            adHocBundleID = ""
             // Clear the cached path so the next run uses the new file.
             if downloadedSource == .custom { downloadedIPAPath = nil }
             setGuide(nil)
@@ -1914,6 +1959,7 @@ final class Engine {
             defer { try? FileManager.default.removeItem(at: downloaded.deletingLastPathComponent()) }
             let dest = try await Self.copyImport(from: downloaded)
             showCustomImport(dest)
+            adHocBundleID = ""
             // Clear the cached path so the next run uses the new file.
             if downloadedSource == .custom { downloadedIPAPath = nil }
             setGuide(nil)
@@ -1993,6 +2039,7 @@ final class Engine {
     /// Shows the custom import at `url`, or none, on the Install tab: its name,
     /// and the build of SideInstaller's own it is.
     private func showCustomImport(_ url: URL?) {
+        if customIPAName != url?.lastPathComponent { adHocBundleID = "" }
         customIPAName = url?.lastPathComponent
         customIPABuild = url.flatMap(IPALibrary.knownSource(ofIPAAt:))
     }

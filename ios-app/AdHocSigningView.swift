@@ -3,6 +3,39 @@ import SideInstallerFFI
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The install's source (download vs. imported IPA) is separate from its signer.
+enum InstallSigningMethod: String, CaseIterable {
+    case appleID
+    case localAdHoc
+
+    var title: String {
+        switch self {
+        case .appleID: return "Apple ID"
+        case .localAdHoc: return signingText("Local Ad Hoc", "本地 Ad Hoc")
+        }
+    }
+}
+
+enum InstallSigningPlan {
+    case appleID
+    case localAdHoc(AdHocCredentials, bundleID: String)
+
+    init?(method: InstallSigningMethod, credentials: AdHocCredentials?, bundleID: String) {
+        switch method {
+        case .appleID:
+            self = .appleID
+        case .localAdHoc:
+            guard let credentials else { return nil }
+            self = .localAdHoc(credentials, bundleID: bundleID.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+}
+
+/// Keep this fork's new labels available in English and Simplified Chinese.
+func signingText(_ english: String, _ chinese: String) -> String {
+    Localizer.locale.language.languageCode?.identifier == "zh" ? chinese : english
+}
+
 /// These inputs live only in memory for the current app session. File paths,
 /// passwords and the contents of either file never enter the activity log.
 struct AdHocCredentials {
@@ -54,35 +87,37 @@ struct AdHocSigningView: View {
         NavigationStack {
             Form {
                 Section {
-                    Button(p12?.0 ?? "Choose PKCS#12 (.p12)") {
+                    Button(p12?.0 ?? signingText("Choose PKCS#12 (.p12)", "选择 PKCS#12（.p12）")) {
                         kind = .identity
                         picking = true
                     }
-                    SecureField("PKCS#12 password (if set)", text: $password)
+                    SecureField(signingText("PKCS#12 password (if set)", "PKCS#12 密码（如有）"), text: $password)
                         .textContentType(.password)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
-                    Button(profile?.0 ?? "Choose Ad Hoc profile (.mobileprovision)") {
+                    Button(profile?.0 ?? signingText("Choose Ad Hoc profile (.mobileprovision)", "选择 Ad Hoc 描述文件（.mobileprovision）")) {
                         kind = .profile
                         picking = true
                     }
                 } footer: {
-                    Text("Use an Apple Distribution identity and a wildcard Ad Hoc profile that includes this device. The files and password stay on this device and are kept in memory only until you clear them or quit the app.")
+                    Text(signingText("Use an Apple Distribution identity and a wildcard Ad Hoc profile that includes this device. The files and password stay on this device and are kept in memory only until you clear them or quit the app.", "使用 Apple Distribution 证书，以及包含当前设备的通配 Ad Hoc 描述文件。文件和密码只在本机内存中保留，清除或退出 App 后即不再使用。"))
                 }
                 Section {
-                    Text("Choose an IPA you are permitted to sign. This mode does not register App IDs, create or revoke certificates, or sign in to Apple.")
-                    Text("App Groups, Push Notifications and other app-specific permissions are not carried over. Apple Watch and App Clips are not supported in this mode.")
+                    Text(signingText("This mode does not register App IDs, create or revoke certificates, or sign in to Apple.",
+                                     "此方式不会注册 App ID、创建或吊销证书，也不需要登录 Apple。"))
+                    Text(signingText("App-specific capabilities and SideStore’s automatic setup are not carried over. Apple Watch and App Clips are not supported.",
+                                     "不会保留应用专属权限，也不会自动配置 SideStore。不支持 Apple Watch 应用和轻 App。"))
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }
-            .navigationTitle("Local Ad Hoc Signing")
+            .navigationTitle(signingText("Local Ad Hoc Signing", "本地 Ad Hoc 签名"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(L("Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Use for This Session") {
+                    Button(signingText("Use for This Session", "仅在本次会话使用")) {
                         guard let p12, let profile else { return }
                         onSelect(AdHocCredentials(p12: p12.1, profile: profile.1, password: password))
                         dismiss()

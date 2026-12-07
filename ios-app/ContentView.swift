@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The Install screen: an Apple ID, a build, and a step timeline while it runs.
+/// The Install screen: a build, its signing method, and an install timeline.
 struct ContentView: View {
     @Environment(Engine.self) private var engine
     @EnvironmentObject private var updateChecker: UpdateChecker
@@ -13,9 +13,6 @@ struct ContentView: View {
     /// The version log, opened from the update banner's "What's new".
     @State private var showReleaseNotes = false
     @State private var showImporter = false
-    @State private var showAdHoc = false
-    @State private var adHocCredentials: AdHocCredentials?
-    @State private var adHocBundleID = ""
     /// True while the pairing-file picker is up.
     @State private var showPairingImporter = false
     /// When false, the Advanced section under the Install button shows only its
@@ -41,9 +38,7 @@ struct ContentView: View {
                         updateBanner.transition(.cardAppear)
                     }
                     appCard.cascadeItem(1)
-                    if engine.installSource == .custom && !engine.isRunning {
-                        adHocCard
-                    }
+                    signingMethodCard
                     // Below iOS 27 a pairing file must be imported, so show the
                     // import card.
                     if showsPairingCard {
@@ -105,13 +100,9 @@ struct ContentView: View {
             .toolbar { settingsToolbarItem(isPresented: $showSettings) }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showReleaseNotes) { ReleaseNotesView() }
-            .sheet(isPresented: $showAdHoc) {
-                AdHocSigningView { adHocCredentials = $0 }
-            }
             .sheet(isPresented: $showImporter) {
                 FileImporterRepresentableView(allowedContentTypes: [.ipa]) { urls in
                     guard let url = urls.first else { return }   // empty means cancelled
-                    adHocBundleID = ""
                     Task { await engine.importCustomIPA(from: url) }
                 }
                 .ignoresSafeArea()
@@ -123,7 +114,6 @@ struct ContentView: View {
                 }
                 .ignoresSafeArea()
             }
-            .onChange(of: engine.customIPAName) { _, _ in adHocBundleID = "" }
             .scrollDismissesKeyboard(.interactively)
         }
     }
@@ -549,35 +539,39 @@ struct ContentView: View {
         installPressed && !showProgress
     }
 
-    private var useLocalAdHoc: Bool {
-        engine.installSource == .custom && adHocCredentials != nil
-    }
-
-    private var adHocCard: some View {
+    private var signingMethodCard: some View {
         PanelCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Button(useLocalAdHoc ? "Replace Local Ad Hoc Credentials" : "Use Local Ad Hoc Signing…") {
-                    showAdHoc = true
-                }
-                if useLocalAdHoc {
-                    TextField("Optional Bundle ID (e.g. com.xu.myapp)", text: $adHocBundleID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.asciiCapable)
-                    if adHocBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("Keep the IPA's Bundle ID. It must match the profile.")
-                            .font(.footnote)
-                    } else {
-                        Text("Changing the Bundle ID creates a separate app. Its data and saves do not carry over.")
-                            .font(.footnote)
+            Button {
+                showSettings = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "signature")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(signingText("Signing Method", "签名方式"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(engine.installSigningMethod.title)
+                            .font(.subheadline.weight(.medium))
+                        if engine.installSigningMethod == .localAdHoc {
+                            if engine.adHocCredentials == nil {
+                                Text(signingText("Import signing files in Settings", "请在设置中导入签名文件"))
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.warning)
+                            } else if !engine.adHocBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(engine.adHocBundleID).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                    Button("Clear Credentials and Use Apple ID", role: .destructive) {
-                        adHocCredentials = nil
-                        adHocBundleID = ""
-                    }
+                    Spacer()
+                    Text(signingText("Change", "切换"))
+                        .font(.subheadline)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
                 }
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(.plain)
+            .disabled(engine.isRunning)
         }
     }
 
@@ -585,8 +579,7 @@ struct ContentView: View {
     /// run is going, so nothing waits on the animation.
     private func startInstall() {
         installPressed = false
-        engine.runOneClick(adHoc: useLocalAdHoc ? adHocCredentials : nil,
-                           bundleID: adHocBundleID.trimmingCharacters(in: .whitespacesAndNewlines))
+        engine.runOneClick()
     }
 
     /// The button under a run's progress once it has ended.
@@ -599,8 +592,7 @@ struct ContentView: View {
         HStack(spacing: 8) {
             Image(systemName: engine.finished ? "arrow.clockwise" : "square.and.arrow.down")
                 .contentTransition(.symbolEffect(.replace))
-            Text(useLocalAdHoc ? "Sign & Install with Ad Hoc"
-                 : (engine.finished ? L("Reinstall") : L("Install %@", installTargetName)))
+            Text(engine.finished ? L("Reinstall") : L("Install %@", installTargetName))
         }
     }
 

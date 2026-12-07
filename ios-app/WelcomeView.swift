@@ -291,15 +291,17 @@ private struct SourcePage: View {
     }
 }
 
-/// Page 3: the Apple ID every screen that signs in uses. Can be skipped and
-/// set later in Settings › Account.
+/// Page 3: choose Apple ID, local Ad Hoc, or finish without signing credentials.
 private struct AccountPage: View {
     @AppStorage("hasCompletedAccountSetup") private var hasCompletedAccountSetup = false
     @EnvironmentObject private var accounts: AccountStore
+    @Environment(Engine.self) private var engine
     /// Observed so labels redraw when the language changes.
     @EnvironmentObject private var loc: Localizer
 
     @State private var email = ""
+    @State private var showAdHoc = false
+    @State private var configuredAdHoc = false
     @State private var password = ""
     @FocusState private var focus: AccountField?
 
@@ -319,6 +321,7 @@ private struct AccountPage: View {
             VStack(spacing: 16) {
                 Button(L("Continue")) {
                     accounts.save(appleID: email, password: password)
+                    engine.installSigningMethod = .appleID
                     hasCompletedAccountSetup = true
                 }
                 .buttonStyle(PrimaryButtonStyle())
@@ -326,11 +329,26 @@ private struct AccountPage: View {
                 .animation(.smooth(duration: 0.2), value: canSave)
                 .setupObject(2)
 
+                Button(signingText("Use Local Ad Hoc Instead", "改用本地 Ad Hoc")) {
+                    focus = nil
+                    showAdHoc = true
+                }
+                .buttonStyle(SecondaryButtonStyle(), sound: .tap)
+                .setupObject(3)
+
                 Button(L("Set this up later")) { hasCompletedAccountSetup = true }
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                     .buttonStyle(.plain, sound: .tap)
-                    .setupObject(3)
+                    .setupObject(4)
+            }
+        }
+        .sheet(isPresented: $showAdHoc, onDismiss: {
+            if configuredAdHoc { hasCompletedAccountSetup = true }
+        }) {
+            AdHocSigningView { credentials in
+                engine.useAdHocCredentials(credentials)
+                configuredAdHoc = true
             }
         }
         // Focus only once the fields have come in. AutoFill pairs the username

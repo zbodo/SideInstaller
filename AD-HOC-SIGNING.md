@@ -4,19 +4,22 @@ This branch adds a separate on-device signing path for IPAs you are authorized t
 The default Apple ID signing path is unchanged. Local signing never signs in to Apple,
 registers an App ID or device, or creates or revokes a certificate.
 
-1. In **Install → Custom .ipa**, import your IPA.
-2. Tap **Use Local Ad Hoc Signing…**. Pick a password-protected `.p12` containing
-   your Apple Distribution certificate **and private key** (enter its password)
-   and the corresponding wildcard Ad Hoc `.mobileprovision`.
-3. Leave Bundle ID empty to retain the original. It must match the wildcard.
-   If it doesn't, enter a matching ID such as `com.xu.nx2apple` for `com.xu.*`.
-   Use a distinct, unused ID for each different app. Changing it installs a
-   separate app; your old app's data and saves are not migrated.
-4. Tap **Sign & Install with Ad Hoc**. Pairing and the loopback VPN work like
-   other SideInstaller installs. Your device's UDID must already be included
-   in the Ad Hoc profile. iOS still verifies the Apple-signed profile at install.
-5. Reuse the same credentials for other matching IPAs during this session.
-   Clear them with **Clear Credentials and Use Apple ID**, or quit the app.
+1. Open **Settings → Signing Method**, next to Apple ID, and select **Local Ad Hoc**.
+   A fresh install can also select it instead of Apple ID during setup.
+2. Tap **Import Signing Files**. Pick a password-protected `.p12` containing your
+   Apple Distribution certificate **and private key** (enter its password) and
+   the matching wildcard Ad Hoc `.mobileprovision`.
+3. Pick the IPA on the Install tab. **Custom .ipa** only selects an imported
+   file; downloads and imports use the same selected signer.
+4. Leave Bundle ID blank in Settings to retain the original. If the original
+   does not match the profile, set a matching ID such as `com.xu.nx2apple` for
+   `com.xu.*` after choosing the IPA. Changing it installs a separate app and
+   does not migrate data or saves. Use a distinct ID per app.
+5. Tap **Install**. Pairing and the loopback VPN work like other SideInstaller
+   installs. The device UDID must already be listed in the profile.
+6. The signing choice is remembered, but the signing files and password are not
+   saved across launches. If they are missing, local signing stops instead of
+   signing in with Apple ID. To switch back, explicitly select **Apple ID**.
 
 The credential files and password are held in memory only. The temporary signed
 bundle is removed after the installation attempt. This mode keeps only the basic
@@ -26,9 +29,10 @@ receive their own concrete identifiers under the same wildcard. Apple Watch,
 App Clips and archives containing symbolic links are not supported. The normal
 SideStore/AltStore post-install setup does not run in this mode.
 
-中文：导入 IPA 后选 **Use Local Ad Hoc Signing…**，导入自己的 `.p12` 和
-通配 Ad Hoc 描述文件，填密码。原包名匹配就留空，不匹配才填新包名。
-描述文件必须包含当前设备的 UDID。换包名不会迁移旧版数据。
+中文：在「设置 → 签名方式」选「本地 Ad Hoc」，导入 `.p12` 和
+通配 Ad Hoc 描述文件，再返回安装页选择 IPA。首次设置也可以直接选择本地
+Ad Hoc。原包名匹配就留空，不匹配才填新包名；换包名不会迁移旧版数据。
+重启后要重新导入签名文件，不会自动切回 Apple ID。
 
 ## Developer checks
 

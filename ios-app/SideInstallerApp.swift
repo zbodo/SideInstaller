@@ -43,6 +43,7 @@ struct SideInstallerApp: App {
                     // The terms, the sideinstaller.net question and the Apple
                     // ID, a page each; the pages move among themselves.
                     SetupView()
+                        .environment(engine)
                         .environmentObject(localizer)
                         .environmentObject(accounts)
                         // Zoom past the camera while the app fades in beneath.

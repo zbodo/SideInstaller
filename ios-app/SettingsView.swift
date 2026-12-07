@@ -22,6 +22,7 @@ struct SettingsView: View {
     @State private var pendingTeamReset: SavedAccount?
     /// Set while the add/edit sheet is up, and for which account.
     @State private var editorTarget: AccountEditorTarget?
+    @State private var showAdHocEditor = false
 
     /// True once "Custom…" is picked, revealing the free-form URL field.
     @State private var anisetteIsCustom = false
@@ -55,7 +56,12 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                accountSection
+                signingMethodSection
+                if engine.installSigningMethod == .appleID {
+                    accountSection
+                } else {
+                    localSigningSection
+                }
                 languageSection
                 soundsSection
                 tunnelSection
@@ -66,6 +72,9 @@ struct SettingsView: View {
                 logSection
             }
             .sheet(item: $editorTarget) { AccountEditor(target: $0) }
+            .sheet(isPresented: $showAdHocEditor) {
+                AdHocSigningView(onSelect: engine.useAdHocCredentials)
+            }
             .sheet(isPresented: $showReport) { ReportProblemView() }
             // Attached to the Form, apart from the download alert below, so the
             // two alerts don't conflict.
@@ -109,6 +118,58 @@ struct SettingsView: View {
                        item.fileName, item.sizeText))
             }
         }
+    }
+
+    // MARK: Signing Method
+
+    private var signingMethodSection: some View {
+        @Bindable var engine = engine
+        return Section {
+            Picker(signingText("Signing Method", "签名方式"), selection: $engine.installSigningMethod) {
+                ForEach(InstallSigningMethod.allCases, id: \.self) { method in
+                    Text(method.title).tag(method)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(engine.isRunning)
+        } header: {
+            Text(signingText("Signing Method", "签名方式"))
+        } footer: {
+            Text(signingText("Used by the Install tab, whether you download an IPA or import one.",
+                             "安装页下载或导入 IPA 时，都使用这里选定的签名方式。"))
+        }
+    }
+
+    private var localSigningSection: some View {
+        @Bindable var engine = engine
+        let loaded = engine.adHocCredentials != nil
+        return Section {
+            Button { showAdHocEditor = true } label: {
+                Label(loaded ? signingText("Replace Signing Files", "更换签名文件")
+                             : signingText("Import Signing Files", "导入签名文件"),
+                      systemImage: "square.and.arrow.down")
+            }
+            if loaded {
+                Label(signingText("Loaded for this session", "本次会话已加载"), systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+                TextField(signingText("Bundle ID override (optional)", "自定 Bundle ID（可选）"), text: $engine.adHocBundleID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                Button(signingText("Clear Signing Files", "清除签名文件"), role: .destructive) {
+                    engine.clearAdHocCredentials()
+                }
+            }
+        } header: {
+            Text(signingText("Local Ad Hoc", "本地 Ad Hoc"))
+        } footer: {
+            Text(loaded
+                 ? signingText("Leave Bundle ID blank to keep the IPA’s original ID. Changing it installs a separate app and does not move its data. Signing files stay only in memory.",
+                               "Bundle ID 留空则保留 IPA 原包名。改包名会安装成另一份 App，不会迁移数据。签名文件只保留在内存中。")
+                 : signingText("Import a .p12 and a wildcard Ad Hoc profile. This mode never signs in with Apple ID, even if the files are missing.",
+                               "导入 .p12 和通配 Ad Hoc 描述文件。即使还没有导入文件，也不会自动切回 Apple ID 签名。"))
+        }
+        .disabled(engine.isRunning)
     }
 
     // MARK: Account
