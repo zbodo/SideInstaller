@@ -468,6 +468,7 @@ final class Engine {
     /// of SideInstaller's own that a custom IPA turned out to be, which is set
     /// up just like that build's download.
     private var installedBuild: InstallSource {
+        if isAdHocRun { return .custom }
         let source = downloadedSource ?? installSource
         guard source == .custom else { return source }
         return recognizedSource ?? .custom
@@ -492,10 +493,16 @@ final class Engine {
             ?? L("your app")
     }
 
+    private(set) var isAdHocRun = false
+
+    var installSteps: [Step] {
+        isAdHocRun ? Step.allCases.filter { $0 != .signIn && $0 != .writePairing } : Step.allCases
+    }
+
     /// Overall fraction across all steps (0…1).
     var overallProgress: Double {
-        let total = Double(Step.allCases.count)
-        let done = Double(Step.allCases.filter { stepStates[$0] == .done }.count)
+        let total = Double(installSteps.count)
+        let done = Double(installSteps.filter { stepStates[$0] == .done }.count)
         let frac = (stepStates[.install] == .active || stepStates[.install] == .waiting)
             ? installProgress : 0
         return min(1, (done + frac) / total)
@@ -666,7 +673,7 @@ final class Engine {
     /// `afterProbe` is set on the second pass, once a full-tunnel VPN's probe
     /// has answered.
     @MainActor
-    func runOneClick(afterProbe: Bool = false) {
+    func runOneClick(afterProbe: Bool = false, adHoc: AdHocCredentials? = nil, bundleID: String = "") {
         guard !isRunning else { return }
         // Nothing downstream works on an older iOS.
         guard osSupported else {
@@ -680,7 +687,7 @@ final class Engine {
             log("⛔️ iOS \(osVersionText) can't create its own pairing file. Import one under “Pairing file”, then tap Install again.")
             return
         }
-        guard !normalizedAppleID.isEmpty, !applePassword.isEmpty else {
+        guard adHoc != nil || (!normalizedAppleID.isEmpty && !applePassword.isEmpty) else {
             setGuide(Guides.account)
             log("⛔️ No Apple ID saved. Add one in Settings › Account, then tap Install again.")
             return
@@ -695,7 +702,8 @@ final class Engine {
             return
         }
         // A custom install needs its IPA before anything else runs.
-        if installSource == .custom, IPALibrary.customImport() == nil {
+        let localIPA = adHoc == nil ? nil : IPALibrary.customImport()?.url
+        if (installSource == .custom || adHoc != nil), IPALibrary.customImport() == nil {
             setGuide(Guides.customIPA)
             log("⛔️ No IPA imported yet. Tap “Import .ipa” and pick one, then tap Install again.")
             return
@@ -710,7 +718,7 @@ final class Engine {
             if !afterProbe, awaitsFullTunnelProbe() {
                 Task { @MainActor in
                     await self.settleNetworkStatus()
-                    self.runOneClick(afterProbe: true)
+                    self.runOneClick(afterProbe: true, adHoc: adHoc, bundleID: bundleID)
                 }
                 return
             }
@@ -724,8 +732,9 @@ final class Engine {
             return
         }
         resetRun()
+        isAdHocRun = adHoc != nil
         isRunning = true
-        log("=== Starting one-click install ===")
+        log(isAdHocRun ? "=== Starting local Ad Hoc install ===" : "=== Starting one-click install ===")
         // Its progress outside the app, and background time to carry on there.
         InstallActivity.shared.runStarted()
 
@@ -734,44 +743,11 @@ final class Engine {
             var outcome = InstallActivity.Outcome.cancelled
             do {
                 try await ensureNetwork()
-                // On mobile data alone the device link may need Airplane Mode
-                // (`MobileDataMode`), which takes the internet away, so the
-                // download and the sign-in wait until it's off again.
-                let mobileDataOnly = NetworkStatus.links().mobileDataOnly
-                // The download needs neither the device nor the Apple ID, so it
-                // starts now and runs while those steps do.
-                if !mobileDataOnly { startPrefetch() }
-                try await pairAndConnect(signsInEarly: !mobileDataOnly)
-                if mobileDataOnly {
-                    try await MobileDataMode.shared.requireInternet(.install)
-                    startPrefetch()
-                    startBackgroundSignIn()
+                if let adHoc, let localIPA {
+                    try await runAdHoc(ipa: localIPA, credentials: adHoc, bundleID: bundleID)
+                } else {
+                    try await runAppleIDInstall()
                 }
-                // Device work that doesn't need the signed app starts on the fresh
-                // link and runs through sign-in, download and signing.
-                startDevicePreparation()
-                try await signInStep()
-                try await download()
-                // Signing registers App IDs, which a free Apple ID has few of,
-                // so an imported IPA waits for the go-ahead first, unless it's
-                // one of SideInstaller's own builds, installed like its download.
-                if installedBuild == .custom {
-                    try await confirmAppIDCost()
-                }
-                // Most of the app is the same signed or not, so that part goes
-                // to the device while signing runs.
-                startPrestage()
-                try await signApp()
-                // The certificate hand-off is built on the sign queue, which the
-                // install doesn't use, so it's ready once the install is done.
-                let accountConfig = startAccountConfig()
-                // Both share the device queue with the install.
-                let prepared = await devicePreparation?.value
-                let staged = await prestage?.value
-                try Task.checkCancellation()
-                try await install(prestaged: staged)
-                try await writePairing(accountConfig: accountConfig, prepared: prepared)
-                finishSuccess()
                 outcome = .installed
             } catch is CancellationError {
                 log("Install cancelled.")
@@ -794,6 +770,79 @@ final class Engine {
             InstallActivity.shared.runEnded(outcome)
           }
         }
+    }
+
+    @MainActor
+    private func runAppleIDInstall() async throws {
+        // On mobile data alone the device link may need Airplane Mode
+        // (`MobileDataMode`), which takes the internet away, so the
+        // download and the sign-in wait until it's off again.
+        let mobileDataOnly = NetworkStatus.links().mobileDataOnly
+        // The download needs neither the device nor the Apple ID, so it
+        // starts now and runs while those steps do.
+        if !mobileDataOnly { startPrefetch() }
+        try await pairAndConnect(signsInEarly: !mobileDataOnly)
+        if mobileDataOnly {
+            try await MobileDataMode.shared.requireInternet(.install)
+            startPrefetch()
+            startBackgroundSignIn()
+        }
+        // Device work that doesn't need the signed app starts on the fresh
+        // link and runs through sign-in, download and signing.
+        startDevicePreparation()
+        try await signInStep()
+        try await download()
+        // Signing registers App IDs, which a free Apple ID has few of,
+        // so an imported IPA waits for the go-ahead first, unless it's
+        // one of SideInstaller's own builds, installed like its download.
+        if installedBuild == .custom {
+            try await confirmAppIDCost()
+        }
+        // Most of the app is the same signed or not, so that part goes
+        // to the device while signing runs.
+        startPrestage()
+        try await signApp()
+        // The certificate hand-off is built on the sign queue, which the
+        // install doesn't use, so it's ready once the install is done.
+        let accountConfig = startAccountConfig()
+        // Both share the device queue with the install.
+        let prepared = await devicePreparation?.value
+        let staged = await prestage?.value
+        try Task.checkCancellation()
+        try await install(prestaged: staged)
+        try await writePairing(accountConfig: accountConfig, prepared: prepared)
+        finishSuccess()
+    }
+
+    @MainActor
+    private func runAdHoc(ipa: URL, credentials: AdHocCredentials, bundleID: String) async throws {
+        try await pairAndConnect(signsInEarly: false)
+        setStep(.download, .active)
+        guard IPALibrary.looksLikeIPA(ipa) else {
+            throw EngineError.message("Choose a valid IPA before installing.")
+        }
+        setStep(.download, .done)
+        setStep(.sign, .active)
+        guard let udid = deviceUDID, !udid.isEmpty else {
+            throw EngineError.message("The device link did not report a UDID; cannot check the Ad Hoc profile.")
+        }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer {
+            signedAppPath = nil
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        signedAppPath = try await onSignQueue {
+            try credentials.sign(ipa: ipa, scratch: scratch, bundleID: bundleID, udid: udid)
+        }
+        signedDisplayName = signedAppName()
+        setStep(.sign, .done)
+        try Task.checkCancellation()
+        try await install()
+        setGuide(nil)
+        finished = true
+        log("✅ Done — \(installedSourceName) installed with the local Ad Hoc profile.")
     }
 
     /// Stop the pipeline at the next safe point.

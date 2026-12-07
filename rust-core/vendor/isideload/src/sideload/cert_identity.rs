@@ -40,6 +40,17 @@ pub struct CertificateIdentity {
 }
 
 impl CertificateIdentity {
+    /// A local signing identity with no developer-portal storage metadata.
+    pub fn from_local_key(private_key: RsaPrivateKey, certificate_der: &[u8]) -> Result<Self, Report> {
+        Ok(Self {
+            machine_id: String::new(),
+            machine_name: String::new(),
+            private_key,
+            certificate: Certificate::from_der(certificate_der)
+                .context("failed to decode local signing certificate")?,
+        })
+    }
+
     // This implementation was mostly borrowed from Impactor (https://github.com/khcrysalis/Impactor/blob/main/crates/plume_core/src/utils/certificate.rs)
     /// Exports the certificate and private key as a PKCS#12 archive
     /// If you plan to import into SideStore/AltStore, use the machine id as the password

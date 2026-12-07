@@ -94,6 +94,7 @@ const KEPT_MODE: u32 = 0o777;
 fn extract_archive<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     dir: &Path,
+    allow_symlinks: bool,
 ) -> Result<(), Report> {
     use std::io::Read;
 
@@ -124,6 +125,9 @@ fn extract_archive<R: std::io::Read + std::io::Seek>(
         if entry.is_dir() {
             std::fs::create_dir_all(&out).context("Failed to create a folder of the app")?;
         } else if entry.is_symlink() {
+            if !allow_symlinks {
+                bail!("Local signing does not support symbolic links in the IPA");
+            }
             let mut target = String::new();
             entry
                 .read_to_string(&mut target)
@@ -194,7 +198,7 @@ impl Application {
             let file = File::open(&path).context("Failed to open application archive")?;
             let mut archive =
                 ZipArchive::new(file).context("Failed to open application archive")?;
-            extract_archive(&mut archive, &temp_path)
+            extract_archive(&mut archive, &temp_path, true)
                 .context("Failed to extract application archive")?;
 
             let payload_folder = temp_path.join("Payload");
@@ -228,6 +232,34 @@ impl Application {
         Ok(Application {
             bundle, /*temp_path*/
         })
+    }
+
+    /// Extracts an IPA for local signing into an isolated, caller-owned directory.
+    /// No links are accepted, since the extracted bundle will be edited in place.
+    pub fn open_local_ipa(path: &Path, scratch: &Path) -> Result<Self, Report> {
+        let file = File::open(path).context("Failed to open IPA")?;
+        let mut archive = ZipArchive::new(file).context("Failed to read IPA")?;
+        extract_archive(&mut archive, scratch, false)?;
+        let payload = scratch.join("Payload");
+        let mut apps = Vec::new();
+        for entry in std::fs::read_dir(payload).context("IPA is missing Payload")? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir()
+                && entry.path().extension().is_some_and(|ext| ext == "app") {
+                apps.push(entry.path());
+            }
+        }
+        if apps.len() != 1 {
+            bail!("IPA must contain exactly one top-level .app bundle");
+        }
+        let bundle_path = apps.remove(0);
+        for name in ["Watch", "AppClips"] {
+            if bundle_path.join(name).exists() {
+                bail!("Local wildcard signing does not support {name} bundles");
+            }
+        }
+        leave_out_extras(&bundle_path)?;
+        Self::new(bundle_path)
     }
 
     pub fn get_special_app(&self) -> Option<SpecialApp> {

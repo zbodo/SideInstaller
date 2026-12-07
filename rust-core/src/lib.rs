@@ -8,6 +8,7 @@
 extern crate idevice_ffi as _;
 
 mod account;
+mod adhoc;
 mod apple_session;
 mod certs;
 mod entitlements;
@@ -487,4 +488,51 @@ pub unsafe extern "C" fn si_appid_enable(
     out_error: *mut *mut c_char,
 ) -> i32 {
     entitlements::appid_enable(session, app_id_id, capabilities, out_json, out_error)
+}
+
+/// Locally signs an IPA using the caller's PKCS#12 key and immutable Ad Hoc
+/// provisioning profile. No Apple account, registration, or certificate changes.
+///
+/// # Safety
+/// All input pointers must be valid for their declared size (or NUL-terminated
+/// for strings); output pointers must be valid and writable. scratch is a new,
+/// empty, caller-owned directory which the caller removes after installation.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn si_sign_adhoc(
+    ipa: *const c_char,
+    scratch: *const c_char,
+    p12: *const u8,
+    p12_len: usize,
+    password: *const c_char,
+    profile: *const u8,
+    profile_len: usize,
+    bundle_id: *const c_char,
+    udid: *const c_char,
+    out_signed: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    use std::{panic::{catch_unwind, AssertUnwindSafe}, path::Path};
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if p12.is_null() || profile.is_null() || p12_len == 0 || profile_len == 0 {
+            return Err("Choose a .p12 and an Ad Hoc .mobileprovision.".to_string());
+        }
+        let ipa = ffi_util::opt_str(ipa, "");
+        let scratch = ffi_util::opt_str(scratch, "");
+        let scratch = Path::new(&scratch);
+        if !scratch.is_dir() || std::fs::read_dir(scratch).ok().is_none_or(|mut entries| entries.next().is_some()) {
+            return Err("Could not prepare an empty signing directory.".into());
+        }
+        adhoc::sign(
+            Path::new(&ipa), scratch,
+            std::slice::from_raw_parts(p12, p12_len),
+            &ffi_util::opt_str(password, ""), std::slice::from_raw_parts(profile, profile_len),
+            &ffi_util::opt_str(bundle_id, ""), &ffi_util::opt_str(udid, ""),
+        )
+    }));
+    match result {
+        Ok(Ok(path)) => { *out_signed = cstr(path.to_string_lossy().into_owned()); 0 }
+        Ok(Err(error)) => { *out_error = cstr(error); 1 }
+        Err(_) => { *out_error = cstr("Local Ad Hoc signing failed unexpectedly."); 2 }
+    }
 }

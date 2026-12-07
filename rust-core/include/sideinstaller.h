@@ -251,6 +251,14 @@ int32_t si_sign_ipa(SignSession *session,
                     char **out_signed_path,
                     char **out_error);
 
+// Offline Ad Hoc signing into a new caller-owned scratch directory.
+int32_t si_sign_adhoc(const char *ipa, const char *scratch,
+                      const uint8_t *p12, size_t p12_len, const char *password,
+                      const uint8_t *profile, size_t profile_len,
+                      const char *bundle_id, const char *udid,
+                      char **out_signed, char **out_error);
+
+
 // The sign-in an app needs to renew its own provisioning profile, for handing
 // to Madeira. BLOCKS, but asks Apple nothing. On success *out_json is a heap
 // JSON object: {team_id, adsid, token, token_expires: <unix seconds, 0 if Apple

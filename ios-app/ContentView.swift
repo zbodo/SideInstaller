@@ -13,6 +13,9 @@ struct ContentView: View {
     /// The version log, opened from the update banner's "What's new".
     @State private var showReleaseNotes = false
     @State private var showImporter = false
+    @State private var showAdHoc = false
+    @State private var adHocCredentials: AdHocCredentials?
+    @State private var adHocBundleID = ""
     /// True while the pairing-file picker is up.
     @State private var showPairingImporter = false
     /// When false, the Advanced section under the Install button shows only its
@@ -38,6 +41,9 @@ struct ContentView: View {
                         updateBanner.transition(.cardAppear)
                     }
                     appCard.cascadeItem(1)
+                    if engine.installSource == .custom && !engine.isRunning {
+                        adHocCard
+                    }
                     // Below iOS 27 a pairing file must be imported, so show the
                     // import card.
                     if showsPairingCard {
@@ -99,9 +105,13 @@ struct ContentView: View {
             .toolbar { settingsToolbarItem(isPresented: $showSettings) }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showReleaseNotes) { ReleaseNotesView() }
+            .sheet(isPresented: $showAdHoc) {
+                AdHocSigningView { adHocCredentials = $0 }
+            }
             .sheet(isPresented: $showImporter) {
                 FileImporterRepresentableView(allowedContentTypes: [.ipa]) { urls in
                     guard let url = urls.first else { return }   // empty means cancelled
+                    adHocBundleID = ""
                     Task { await engine.importCustomIPA(from: url) }
                 }
                 .ignoresSafeArea()
@@ -113,6 +123,7 @@ struct ContentView: View {
                 }
                 .ignoresSafeArea()
             }
+            .onChange(of: engine.customIPAName) { _, _ in adHocBundleID = "" }
             .scrollDismissesKeyboard(.interactively)
         }
     }
@@ -148,13 +159,13 @@ struct ContentView: View {
 
     /// The active, waiting or failed step; otherwise the last completed one.
     private var currentStep: Step {
-        if let live = Step.allCases.first(where: {
+        if let live = engine.installSteps.first(where: {
             let state = engine.stepStates[$0]
             return state == .active || state == .waiting || state == .failed
         }) {
             return live
         }
-        return Step.allCases.last { engine.stepStates[$0] == .done } ?? .network
+        return engine.installSteps.last { engine.stepStates[$0] == .done } ?? .network
     }
 
     // MARK: Header
@@ -538,11 +549,44 @@ struct ContentView: View {
         installPressed && !showProgress
     }
 
+    private var useLocalAdHoc: Bool {
+        engine.installSource == .custom && adHocCredentials != nil
+    }
+
+    private var adHocCard: some View {
+        PanelCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Button(useLocalAdHoc ? "Replace Local Ad Hoc Credentials" : "Use Local Ad Hoc Signing…") {
+                    showAdHoc = true
+                }
+                if useLocalAdHoc {
+                    TextField("Optional Bundle ID (e.g. com.xu.myapp)", text: $adHocBundleID)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.asciiCapable)
+                    if adHocBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Keep the IPA's Bundle ID. It must match the profile.")
+                            .font(.footnote)
+                    } else {
+                        Text("Changing the Bundle ID creates a separate app. Its data and saves do not carry over.")
+                            .font(.footnote)
+                    }
+                    Button("Clear Credentials and Use Apple ID", role: .destructive) {
+                        adHocCredentials = nil
+                        adHocBundleID = ""
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     /// Starts the run straight from the tap. The surface reshapes because the
     /// run is going, so nothing waits on the animation.
     private func startInstall() {
         installPressed = false
-        engine.runOneClick()
+        engine.runOneClick(adHoc: useLocalAdHoc ? adHocCredentials : nil,
+                           bundleID: adHocBundleID.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// The button under a run's progress once it has ended.
@@ -555,7 +599,8 @@ struct ContentView: View {
         HStack(spacing: 8) {
             Image(systemName: engine.finished ? "arrow.clockwise" : "square.and.arrow.down")
                 .contentTransition(.symbolEffect(.replace))
-            Text(engine.finished ? L("Reinstall") : L("Install %@", installTargetName))
+            Text(useLocalAdHoc ? "Sign & Install with Ad Hoc"
+                 : (engine.finished ? L("Reinstall") : L("Install %@", installTargetName)))
         }
     }
 
@@ -941,13 +986,13 @@ struct ContentView: View {
     private var stepSection: some View {
         VStack(spacing: 0) {
             if stepsExpanded {
-                ForEach(Array(Step.allCases.enumerated()), id: \.element) { idx, step in
+                ForEach(Array(engine.installSteps.enumerated()), id: \.element) { idx, step in
                     // Resolved here so the row redraws on a language change.
                     StepRow(step: step,
                             title: step.title(for: engine.installSource),
                             state: engine.stepStates[step] ?? .pending,
                             installProgress: engine.installProgress,
-                            isLast: idx == Step.allCases.count - 1)
+                            isLast: idx == engine.installSteps.count - 1)
                         // Staggered, so opening the list reads as it unrolling.
                         .cascadeItem(idx)
                 }
@@ -967,8 +1012,8 @@ struct ContentView: View {
                            title: step.title(for: engine.installSource),
                            state: engine.stepStates[step] ?? .pending,
                            installProgress: engine.installProgress,
-                           index: (Step.allCases.firstIndex(of: step) ?? 0) + 1,
-                           total: Step.allCases.count)
+                           index: (engine.installSteps.firstIndex(of: step) ?? 0) + 1,
+                           total: engine.installSteps.count)
                 .id(step)
                 .transition(.push(from: .bottom))
         }
